@@ -1,0 +1,13 @@
+{
+  "id": "com.flop.floptv.probe",
+  "title": "FlopoTV Probe",
+  "main": "index.html",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "type": "web",
+  "vendor": "Flop",
+  "version": "1.0.4",
+  "appDescription": "Sonda de diagnostico: mide codecs, catalogo y reproduccion antes de construir FlopTV",
+  "bgColor": "#0b1020",
+  "iconColor": "#7c5cff"
+}

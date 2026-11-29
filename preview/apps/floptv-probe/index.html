@@ -74,6 +74,10 @@
   .ok   { color: #6ee7a8; }
   .bad  { color: #ff8f8f; }
   .warn { color: #ffd479; }
+  .mono {
+    font-size: 17px; line-height: 1.4; color: #c9cff5;
+    white-space: pre-wrap; word-break: break-all;
+  }
   .foot { position: absolute; left: 56px; bottom: 22px; font-size: 20px; color: #6c74a3; }
 
   /* El video vive fuera de pantalla: solo interesan sus tiempos, no verlo. */
@@ -103,13 +107,15 @@
   <div style="margin-top:30px">
     <div id="b_go" class="btn">Empezar diagnostico</div>
     <div id="b_clear" class="btn">Borrar datos</div>
+    <div id="b_vpn" class="btn">Diagnostico VPN</div>
   </div>
 
   <div id="setup_err" class="hint bad" style="display:none"></div>
 
   <div class="hint">
     Flechas para moverte &middot; OK para escribir o pulsar el boton &middot; ATRAS para cerrar el teclado.<br>
-    Los datos se guardan solo en esta tele (localStorage). No se envian a ningun sitio.
+    Los datos se guardan solo en esta tele (localStorage). No se envian a ningun sitio.<br>
+    "Diagnostico VPN" no necesita usuario ni contrasena y no toca la conexion del proveedor.
   </div>
 </div>
 
@@ -122,7 +128,7 @@
 
 <!-- ============ 3. INFORME ============ -->
 <div id="report" class="screen">
-  <h1>Informe <span>FlopoTV</span></h1>
+  <h1 id="report_title">Informe <span>FlopoTV</span></h1>
   <div class="cols">
     <div class="col" id="colA"></div>
     <div class="col" id="colB"></div>
@@ -183,7 +189,7 @@ function bareHost(h) {
 
 var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461 };
 
-var setupItems = ["f_host", "f_user", "f_pass", "b_go", "b_clear"];
+var setupItems = ["f_host", "f_user", "f_pass", "b_go", "b_clear", "b_vpn"];
 var focusIdx = 0;
 var typing = false;   // true mientras el teclado virtual esta abierto
 
@@ -205,6 +211,7 @@ function moveFocus(d) {
 function activate() {
   var id = setupItems[focusIdx];
   if (id === "b_go") return startRun();
+  if (id === "b_vpn") return startVpn();
   if (id === "b_clear") {
     store("floptv_host", ""); store("floptv_user", ""); store("floptv_pass", "");
     $("f_host").value = ""; $("f_user").value = ""; $("f_pass").value = "";
@@ -245,8 +252,8 @@ document.addEventListener("keydown", function (e) {
 
   if (k === KEY.UP)   { moveFocus(-1); e.preventDefault(); }
   if (k === KEY.DOWN) { moveFocus(1);  e.preventDefault(); }
-  if (k === KEY.LEFT  && focusIdx === 4) { moveFocus(-1); e.preventDefault(); }
-  if (k === KEY.RIGHT && focusIdx === 3) { moveFocus(1);  e.preventDefault(); }
+  if (k === KEY.LEFT  && focusIdx >= 4) { moveFocus(-1); e.preventDefault(); }
+  if (k === KEY.RIGHT && (focusIdx === 3 || focusIdx === 4)) { moveFocus(1);  e.preventDefault(); }
   if (k === KEY.OK)   { activate(); e.preventDefault(); }
 }, false);
 
@@ -674,6 +681,7 @@ function line(k, v, cls) {
 
 function render() {
   var s = R.sys, h = "";
+  $("report_title").innerHTML = "Informe <span>FlopoTV</span>";
 
   /* --- columna izquierda --- */
   h += '<div class="card"><h2>SISTEMA</h2>';
@@ -742,6 +750,139 @@ function render() {
   h += '<div class="card"><h2>USER AGENT</h2><div class="row" style="font-size:17px">' +
        esc(s.ua) + "</div></div>";
   $("colB").innerHTML = h;
+}
+
+/* =====================================================================
+   DIAGNOSTICO VPN
+   Pregunta al sistema, como root, si la tele puede levantar un tunel:
+   dispositivo TUN, configuracion del kernel, herramientas de red y recursos.
+   Solo LEE: no carga modulos ni cambia nada. Va por el servicio del
+   Homebrew Channel, que es quien corre como root en una tele rooteada.
+   ===================================================================== */
+
+var VPN_CHECKS = [
+  ["root", "ROOT", "id"],
+  ["kernel", "KERNEL", "uname -srm"],
+  ["tun", "DISPOSITIVO TUN",
+   "ls -l /dev/net/tun; grep -w tun /proc/misc || echo 'tun no esta en /proc/misc'"],
+  ["cfg", "CONFIGURACION DEL KERNEL",
+   "if [ -f /proc/config.gz ]; then zcat /proc/config.gz | grep -E " +
+   "'CONFIG_TUN[= ]|CONFIG_WIREGUARD|CONFIG_MODULES=|CONFIG_IP_MULTIPLE_TABLES|" +
+   "CONFIG_IP_NF_NAT[= ]|CONFIG_NF_NAT[= ]|CONFIG_NETFILTER_XT_TARGET_REDIRECT'; " +
+   "else echo 'no hay /proc/config.gz'; fi"],
+  ["mod", "MODULOS",
+   "find /lib/modules -name 'tun*' 2>/dev/null | head -3; " +
+   "lsmod 2>/dev/null | grep -E '^(tun|wireguard) ' || echo 'tun no esta cargado como modulo'"],
+  ["tools", "HERRAMIENTAS",
+   "for b in ip iptables wg openvpn node; do printf '%s=%s  ' $b \"$(which $b 2>/dev/null || echo NO)\"; done; " +
+   "echo; iptables -t nat -L OUTPUT -n | head -2"],
+  ["cpu", "CPU",
+   "echo nucleos=$(grep -c ^processor /proc/cpuinfo); " +
+   "grep -E 'model name|Hardware|Features' /proc/cpuinfo | sort -u | head -3"],
+  ["res", "MEMORIA Y DISCO",
+   "grep -E 'MemTotal|MemFree|MemAvailable' /proc/meminfo | tr -s ' ' | tr '\\n' ' '; echo; " +
+   "df -h /media/developer | tail -1; node -v"]
+];
+
+var V = {};
+
+function rootExec(cmd, cb) {
+  var settled = false, bridge;
+  function fin(o) { if (!settled) { settled = true; cb(o); } }
+  try {
+    bridge = new PalmServiceBridge();
+    bridge.onservicecallback = function (msg) {
+      var r;
+      try { r = JSON.parse(msg); }
+      catch (e) { return fin({ error: "respuesta ilegible", out: String(msg).substr(0, 200) }); }
+      var out = String(r.stdoutString || "") + String(r.stderrString || "");
+      if (r.returnValue === false && !out) {
+        return fin({ error: r.errorText || "el servicio devolvio returnValue false", out: "" });
+      }
+      fin({ out: out });
+    };
+    // El "; true" final evita que un grep sin coincidencias cuente como fallo.
+    bridge.call("luna://org.webosbrew.hbchannel.service/exec",
+                JSON.stringify({ command: "(" + cmd + ") 2>&1; true" }));
+    setTimeout(function () { fin({ error: "sin respuesta en 8 s", out: "" }); }, 8000);
+  } catch (e) {
+    fin({ error: "PalmServiceBridge no disponible", out: "" });
+  }
+}
+
+function startVpn() {
+  V = {};
+  $("steps").innerHTML = "";
+  stepEls = {};
+  for (var i = 0; i < VPN_CHECKS.length; i++) addStep("v_" + VPN_CHECKS[i][0], VPN_CHECKS[i][1]);
+  show("running");
+
+  var n = 0;
+  (function next() {
+    if (n >= VPN_CHECKS.length) { renderVpn(); show("report"); return; }
+    var c = VPN_CHECKS[n++];
+    markStep("v_" + c[0], "doing");
+    rootExec(c[2], function (o) {
+      V[c[0]] = o;
+      markStep("v_" + c[0], o.error ? "fail" : "done", o.error || "");
+      next();
+    });
+  })();
+}
+
+function clip(t, maxLines) {
+  var l = String(t).replace(/\s+$/, "").split("\n");
+  if (l.length > maxLines) { l = l.slice(0, maxLines); l.push("..."); }
+  for (var i = 0; i < l.length; i++) if (l[i].length > 150) l[i] = l[i].substr(0, 150) + "...";
+  return l.join("\n");
+}
+
+function vpnVerdict() {
+  function out(k) { return (V[k] && V[k].out) || ""; }
+  var id = out("root");
+  if (!id) {
+    return ["bad", "No se pudo ejecutar nada como root",
+            (V.root && V.root.error) || "sin salida"];
+  }
+  var root = /uid=0/.test(id);
+  var dev = /^crw/m.test(out("tun")) || /^\s*\d+\s+tun\s*$/m.test(out("tun"));
+  var cfg = out("cfg");
+  var comoModulo = /CONFIG_TUN=m/.test(cfg) || /tun[^\n]*\.ko/.test(out("mod"));
+  var integrado = /CONFIG_TUN=y/.test(cfg);
+  var negado = /CONFIG_TUN is not set/.test(cfg);
+
+  if (dev || integrado) {
+    return [root ? "ok" : "warn", "TUN disponible: se puede levantar el tunel en la tele",
+            root ? "ejecutando como root" : "pero el servicio NO corre como root"];
+  }
+  if (comoModulo) {
+    return ["warn", "TUN existe como modulo sin cargar: viable cargandolo",
+            root ? "ejecutando como root" : "sin root"];
+  }
+  if (negado) {
+    return ["bad", "El kernel NO trae TUN: toca proxy local o VPN en el router", "CONFIG_TUN is not set"];
+  }
+  return ["warn", "Sin rastro de TUN, y el kernel no publica su configuracion",
+          "probablemente no hay: proxy local o router"];
+}
+
+function renderVpn() {
+  $("report_title").innerHTML = "Diagnostico <span>VPN</span>";
+  var v = vpnVerdict();
+  var a = '<div class="card"><h2>VEREDICTO</h2>' +
+          '<div class="row"><span class="' + v[0] + '">' + esc(v[1]) + "</span></div>" +
+          '<div class="row"><span style="color:#8b93c2">' + esc(v[2]) + "</span></div></div>";
+  var b = "";
+  var LIM = { cfg: 8, tools: 4, tun: 4, mod: 4, cpu: 4, res: 3 };
+  for (var i = 0; i < VPN_CHECKS.length; i++) {
+    var c = VPN_CHECKS[i], o = V[c[0]] || {};
+    var txt = o.error ? "ERROR: " + o.error + (o.out ? "\n" + o.out : "") : (o.out || "(sin salida)");
+    var card = '<div class="card"><h2>' + c[1] + '</h2><div class="mono' + (o.error ? " bad" : "") + '">' +
+               esc(clip(txt, LIM[c[0]] || 2)) + "</div></div>";
+    if (i < 4) a += card; else b += card;
+  }
+  $("colA").innerHTML = a;
+  $("colB").innerHTML = b;
 }
 
 /* =====================================================================
