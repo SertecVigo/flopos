@@ -97,7 +97,7 @@
      El velo es imprescindible: sobre las fotos a pelo el texto no se lee. Cae
      de 0.88 a la izquierda (donde estan los campos) a 0.30 a la derecha, que es
      donde se ven las gatas. */
-  #setup, #splash {
+  #setup, #splash, #vpnpair {
     padding: 70px 90px;
     background: rgba(5,7,15,0.74);
     background: -webkit-linear-gradient(left, rgba(5,7,15,0.88) 0%,
@@ -159,6 +159,11 @@
   /* Ajustes: aspecto y color. Izquierda/derecha cambian el valor. */
   .opt { display: block; width: 520px; margin: 0; font-weight: 400; }
   .opt b { font-weight: 700; }
+  .half { display: inline-block; width: 400px; margin-right: 12px; vertical-align: top; }
+  .half .opt { width: 400px; }
+  #f_vpn { width: 820px; }
+  .vp { font-size: 64px; font-weight: 800; margin: 14px 0 44px; }
+  .vp.cod { font-size: 110px; letter-spacing: 24px; color: #7c5cff; }
   .opt i { display: inline-block; width: 26px; height: 26px; border-radius: 13px;
            margin: 0 12px -3px 0; border: 2px solid #ffffff; }
   .vs { color: #6ee7a8; }
@@ -365,7 +370,7 @@
      oscuro en los dos modos. */
   html.claro body { color: #151936; }
   html.claro #osd, html.claro #status { color: #e8ebff; }
-  html.claro #setup, html.claro #splash {
+  html.claro #setup, html.claro #splash, html.claro #vpnpair {
     background: rgba(244,245,251,0.86);
     background: -webkit-linear-gradient(left, rgba(244,245,251,0.95) 0%,
                 rgba(244,245,251,0.86) 42%, rgba(244,245,251,0.50) 100%);
@@ -441,11 +446,24 @@
   </div>
   <div class="field" id="c_user"><div class="label">Usuario</div><input id="f_user" class="box" type="text"></div>
   <div class="field" id="c_pass"><div class="label">Contrasena</div><input id="f_pass" class="box" type="text"></div>
-  <div class="field"><div class="label">Aspecto</div><div id="f_modo" class="btn opt">&nbsp;</div></div>
-  <div class="field"><div class="label">Color del tema</div><div id="f_color" class="btn opt">&nbsp;</div></div>
-  <div><div id="b_go" class="btn">Entrar</div><div id="b_clear" class="btn">Borrar</div></div>
+  <div class="field">
+    <div class="half"><div class="label">Aspecto</div><div id="f_modo" class="btn opt">&nbsp;</div></div>
+    <div class="half"><div class="label">Color del tema</div><div id="f_color" class="btn opt">&nbsp;</div></div>
+  </div>
+  <div class="field"><div class="label">VPN de Proton (solo mientras FlopoTV esta abierta)</div><div id="f_vpn" class="btn opt">&nbsp;</div></div>
+  <div><div id="b_go" class="btn">Entrar</div><div id="b_clear" class="btn">Borrar</div><div id="b_vpnc" class="btn">Cargar VPN</div></div>
   <div id="setup_msg" class="msg"></div>
   <div class="hint" id="setup_hint">Flechas para moverte &middot; OK para escribir o pulsar &middot; ATRAS cierra el teclado.</div>
+</div>
+
+<div id="vpnpair" class="screen">
+  <div class="brand">Flopo<span>TV</span></div>
+  <div class="tag">Con el movil en la misma WiFi que la tele, abre esta direccion en el navegador:</div>
+  <div class="vp" id="vp_url">&nbsp;</div>
+  <div class="tag">y escribe alli este codigo:</div>
+  <div class="vp cod" id="vp_code">&nbsp;</div>
+  <div class="hint">Alli eliges el fichero .conf de WireGuard creado en tu cuenta de Proton (o pegas su contenido).<br>
+    Se guarda solo en esta tele y esta pantalla sigue sola en cuanto llegue &middot; ATRAS cancela.</div>
 </div>
 
 <div id="splash" class="screen">
@@ -3300,6 +3318,7 @@ document.addEventListener("keydown", function (e) {
   }
 
   if (UI.screen === "setup")  { setupKey(k); e.preventDefault(); return; }
+  if (UI.screen === "vpnpair") { if (k === KEY.BACK) vpnCierraCarga(); e.preventDefault(); return; }
   if (UI.screen === "pin")    { pinTecla(k); e.preventDefault(); return; }
   if (UI.screen === "splash") return;
 
@@ -3409,8 +3428,8 @@ var HOST_DEF = "aplicasmart.space:9955";
    - AJUSTES desde el menu: solo aspecto y color. Ahi los datos de conexion se
      ESCONDEN: la contrasena no tiene por que salir en pantalla cada vez que
      alguien entra a cambiar un color. */
-var SETUP_TODO = ["f_host", "f_user", "f_pass", "f_modo", "f_color", "b_go", "b_clear"];
-var SETUP_AJUSTES = ["f_modo", "f_color", "b_go"];
+var SETUP_TODO = ["f_host", "f_user", "f_pass", "f_modo", "f_color", "f_vpn", "b_go", "b_clear", "b_vpnc"];
+var SETUP_AJUSTES = ["f_modo", "f_color", "f_vpn", "b_go", "b_vpnc"];
 var SOLO_CONEXION = ["c_host", "c_user", "c_pass", "b_clear"];
 var setupItems = SETUP_TODO;
 var enAjustes = false;
@@ -3421,6 +3440,7 @@ function pintaAspecto() {
   var t = TEMAS[temaIdx()];
   $("f_modo").innerHTML = "&lsaquo; &nbsp;<b>" + (esClaro() ? "Claro" : "Oscuro") + "</b>&nbsp; &rsaquo;";
   $("f_color").innerHTML = "&lsaquo; &nbsp;<i style=\"background:" + t[1] + "\"></i><b>" + t[0] + "</b>&nbsp; &rsaquo;";
+  pintaVpn();
 }
 
 function cambiaAspecto(id, paso) {
@@ -3491,10 +3511,17 @@ function setupKey(k) {
     if (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.OK) cambiaAspecto(id, k === KEY.LEFT ? -1 : 1);
     return;
   }
-  if (k === KEY.LEFT  && id === "b_clear") { setupIdx--; paintSetupFocus(); }
-  if (k === KEY.RIGHT && id === "b_go" && !enAjustes) { setupIdx++; paintSetupFocus(); }
+  if (id === "f_vpn") {
+    if (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.OK) cambiaVpn();
+    return;
+  }
+  // Los botones van en fila: izquierda y derecha se mueven entre ellos.
+  var esBoton = function (x) { return !!x && x.indexOf("b_") === 0; };
+  if (k === KEY.LEFT  && esBoton(setupItems[setupIdx - 1])) { setupIdx--; paintSetupFocus(); }
+  if (k === KEY.RIGHT && esBoton(setupItems[setupIdx + 1])) { setupIdx++; paintSetupFocus(); }
   if (k === KEY.OK) {
     if (id === "b_go") return enAjustes ? cierraAjustes() : doLogin();
+    if (id === "b_vpnc") return vpnCarga();
     // Borrar limpia las credenciales; el servidor vuelve al predefinido.
     if (id === "b_clear") { $("f_host").value = HOST_DEF; $("f_user").value = ""; $("f_pass").value = ""; return; }
     typing = true;
@@ -3513,6 +3540,7 @@ function setupKey(k) {
    app: hace falta salida explicita. */
 function exitApp() {
   stopPlayback();
+  vpnSalir();
   try { window.close(); } catch (e) {}
   try { if (window.webOS && window.webOS.platformBack) window.webOS.platformBack(); } catch (e2) {}
 }
@@ -3533,10 +3561,257 @@ function doLogin() {
 }
 
 /* =====================================================================
+   14b. VPN (WireGuard hacia Proton, para cuando el operador corta al proveedor)
+   ---------------------------------------------------------------------
+   El tunel lo lleva `flopovpn`, un binario que viaja en este paquete. Se lanza
+   como root por el servicio del Homebrew Channel y se maneja por HTTP en
+   127.0.0.1. Reglas:
+   - Solo existe mientras FlopoTV esta abierta y a la vista: al salir o al irse
+     a segundo plano se quita, y si la app muere el servicio se apaga solo a
+     los 90 s de no recibir preguntas.
+   - Con el tunel puesto TODA la tele sale por Proton, no solo esta app.
+   - Falla ABIERTO: si Proton no contesta se quita el tunel y se sigue sin el.
+     Un tunel puesto pero mudo dejaria la tele entera sin red.
+   - La configuracion (lleva una clave privada) se carga desde el movil por la
+     red de casa y se queda en la tele; nunca va en el paquete ni en el repo.
+   ===================================================================== */
+
+var VPN_URL = "http://127.0.0.1:8099";
+var VPN_SIN_CONF = "falta cargar la configuracion";
+var VPN = { busy: false, estado: "", flojos: 0, pausa: 0, confAt: 0, timer: null };
+
+function vpnOn() { return store("floptv_vpn") === "1"; }
+function vpnOculta() { return document.hidden === true || document.webkitHidden === true; }
+
+function vpnLocal(path, cb) {
+  var x = new XMLHttpRequest(), hecho = false;
+  function fin(e, j) { if (!hecho) { hecho = true; if (cb) cb(e, j); } }
+  try {
+    x.open("GET", VPN_URL + path + (path.indexOf("?") < 0 ? "?" : "&") + "_=" + new Date().getTime(), true);
+    x.timeout = 4000;
+    x.onload = function () {
+      var j;
+      try { j = JSON.parse(x.responseText); } catch (e) { return fin("respuesta ilegible"); }
+      fin(null, j);
+    };
+    x.onerror = function () { fin("sin respuesta"); };
+    x.ontimeout = function () { fin("tiempo agotado"); };
+    x.send();
+  } catch (e) { fin("sin respuesta"); }
+}
+
+function vpnRoot(cmd, cb) {
+  var hecho = false, b;
+  function fin(err) { if (!hecho) { hecho = true; cb(err); } }
+  try {
+    b = new PalmServiceBridge();
+    b.onservicecallback = function (msg) {
+      var r = null;
+      try { r = JSON.parse(msg); } catch (e) {}
+      if (r && r.returnValue === false && !r.stdoutString) return fin(r.errorText || "sin permiso de root");
+      fin(null);
+    };
+    b.call("luna://org.webosbrew.hbchannel.service/exec", JSON.stringify({ command: "(" + cmd + ") 2>&1; true" }));
+    setTimeout(function () { fin("el sistema no contesta"); }, 8000);
+  } catch (e) { fin("esta tele no deja lanzar el servicio"); }
+}
+
+/* Devuelve el estado del servicio, lanzandolo si no esta. Si la particion de
+   las apps no deja ejecutar, se intenta desde /tmp. */
+function vpnServicio(cb) {
+  vpnLocal("/api/status", function (e, st) {
+    if (!e && st && st.ok) return cb(null, st);
+    var dir = decodeURIComponent(location.pathname).replace(/\/[^\/]*$/, "");
+    var b = "'" + dir + "/flopovpn'";
+    vpnRoot(
+      "chmod 755 " + b + "; (" + b + " > /tmp/flopovpn.log 2>&1 < /dev/null &); sleep 1; " +
+      "if ! pidof flopovpn > /dev/null; then cp " + b + " /tmp/flopovpn && chmod 755 /tmp/flopovpn && " +
+      "(/tmp/flopovpn >> /tmp/flopovpn.log 2>&1 < /dev/null &); sleep 1; fi",
+      function (err) {
+        if (err) return cb(err);
+        var n = 0;
+        (function otra() {
+          vpnLocal("/api/status", function (e2, st2) {
+            if (!e2 && st2 && st2.ok) return cb(null, st2);
+            if (++n < 8) return setTimeout(otra, 1000);
+            cb("el servicio de VPN no arranca");
+          });
+        })();
+      });
+  });
+}
+
+/* Levanta el tunel y espera a que Proton conteste. cb(null) = conectada. */
+function vpnConecta(cb) {
+  if (VPN.busy) return cb("ocupada");
+  VPN.busy = true;
+  function fin(err) {
+    VPN.busy = false;
+    VPN.estado = err || "conectada";
+    // Tras un fallo no se reintenta enseguida: cada intento deja la tele unos
+    // segundos sin red.
+    VPN.pausa = err ? new Date().getTime() + 300000 : 0;
+    VPN.flojos = 0;
+    pintaVpn();
+    cb(err);
+  }
+  vpnServicio(function (err, st) {
+    if (err) return fin(err);
+    if (!st.conf) return fin(VPN_SIN_CONF);
+    if (st.up && st.handshakeAgo !== undefined && st.handshakeAgo < 300) return fin(null);
+    vpnLocal("/api/up", function (e) {
+      if (e) return fin("el servicio de VPN no contesta");
+      var n = 0;
+      (function espera() {
+        setTimeout(function () {
+          vpnLocal("/api/status", function (e2, s2) {
+            if (!e2 && s2 && s2.up && s2.handshakeAgo !== undefined) return fin(null);
+            if (!e2 && s2 && !s2.up && s2.err) return fin(s2.err);
+            if (++n < 24) return espera();
+            vpnLocal("/api/down", function () { fin("Proton no contesta"); });
+          });
+        }, 500);
+      })();
+    });
+  });
+}
+
+/* Cada 20 s: mantiene vivo el servicio (se apaga solo si nadie le pregunta) y
+   vigila que el tunel siga hablando con Proton. */
+function vpnLatido() {
+  if (!vpnOn() || VPN.busy || vpnOculta()) return;
+  vpnLocal("/api/status", function (e, st) {
+    if (e || !st || !st.up) {
+      if (new Date().getTime() < VPN.pausa) return;
+      return vpnConecta(function () {});
+    }
+    var mudo = st.handshakeAgo === undefined || st.handshakeAgo > 300;
+    VPN.flojos = mudo ? VPN.flojos + 1 : 0;
+    if (VPN.flojos < 2) return;
+    vpnLocal("/api/down", function () {
+      VPN.flojos = 0;
+      VPN.pausa = new Date().getTime() + 300000;
+      VPN.estado = "Proton dejo de contestar";
+      pintaVpn();
+    });
+  });
+}
+setInterval(vpnLatido, 20000);
+
+function vpnVisibilidad() {
+  if (!vpnOn()) return;
+  if (vpnOculta()) { vpnLocal("/api/quit"); return; }
+  VPN.pausa = 0;
+  vpnConecta(function () {});
+}
+document.addEventListener("visibilitychange", vpnVisibilidad, false);
+document.addEventListener("webkitvisibilitychange", vpnVisibilidad, false);
+
+/* Al salir se espera a que el servicio reciba la orden: sin esto el tunel
+   seguiria puesto hasta que el servicio se diera cuenta por su cuenta. */
+function vpnSalir() {
+  if (!vpnOn()) return;
+  try {
+    var x = new XMLHttpRequest();
+    x.open("GET", VPN_URL + "/api/quit", false);
+    x.send();
+  } catch (e) {}
+}
+
+function pintaVpn() {
+  var on = vpnOn();
+  $("f_vpn").innerHTML = "&lsaquo; &nbsp;<b>" + (on ? "Encendida" : "Apagada") + "</b>" +
+    (on && VPN.estado ? " &middot; " + esc(cut(VPN.estado, 44)) : "") + "&nbsp; &rsaquo;";
+}
+
+function cambiaVpn() {
+  if (VPN.busy) return;
+  // La ruta de red cambia: lo que este reproduciendose se quedaria colgado.
+  if (PLAY.id) { guardaUltimo(); stopPlayback(); }
+  if (vpnOn()) {
+    store("floptv_vpn", "0");
+    VPN.estado = "";
+    pintaVpn();
+    vpnLocal("/api/quit");
+    return;
+  }
+  store("floptv_vpn", "1");
+  VPN.estado = "conectando...";
+  pintaVpn();
+  vpnConecta(function (err) { if (err === VPN_SIN_CONF) vpnCarga(); });
+}
+
+/* Pantalla para cargar (o cambiar) el fichero de Proton desde el movil. */
+function vpnCarga() {
+  if (VPN.busy) return;
+  $("setup_msg").innerHTML = "";
+  vpnServicio(function (err, st) {
+    if (err) { $("setup_msg").innerHTML = esc("VPN: " + err + "."); return; }
+    VPN.confAt = st.confAt || 0;
+    vpnPideCodigo();
+  });
+}
+
+function vpnPideCodigo() {
+  vpnLocal("/api/pair", function (e, p) {
+    if (e || !p || !p.code) { $("setup_msg").innerHTML = "VPN: no se pudo abrir la carga."; show("setup"); paintSetupFocus(); return; }
+    $("vp_url").innerHTML = esc(String(p.url).replace(/^http:\/\//, ""));
+    $("vp_code").innerHTML = esc(p.code);
+    show("vpnpair");
+    vpnEsperaConf();
+  });
+}
+
+function vpnEsperaConf() {
+  clearTimeout(VPN.timer);
+  VPN.timer = setTimeout(function () {
+    if (UI.screen !== "vpnpair") return;
+    vpnLocal("/api/status", function (e, st) {
+      if (UI.screen !== "vpnpair") return;
+      if (!e && st && st.conf && st.confAt !== VPN.confAt) return vpnConfLlego();
+      if (!e && st && !st.pairing) return vpnPideCodigo();   // el codigo caduco
+      vpnEsperaConf();
+    });
+  }, 2000);
+}
+
+function vpnConfLlego() {
+  show("setup");
+  paintSetupFocus();
+  if (!vpnOn()) { VPN.estado = ""; pintaVpn(); return; }
+  // Con la VPN encendida se reconecta ya con el fichero nuevo.
+  if (PLAY.id) { guardaUltimo(); stopPlayback(); }
+  VPN.estado = "conectando...";
+  pintaVpn();
+  vpnLocal("/api/down", function () { vpnConecta(function () {}); });
+}
+
+function vpnCierraCarga() {
+  clearTimeout(VPN.timer);
+  show("setup");
+  paintSetupFocus();
+}
+
+/* =====================================================================
    15. Arranque
    ===================================================================== */
 
+/* Con la VPN encendida el tunel va ANTES que todo lo demas: una descarga
+   empezada por la ruta normal se queda colgada cuando la ruta cambia. Si la VPN
+   falla se sigue sin ella (no hay nada que proteger, solo deja de saltarse el
+   bloqueo), pero diciendolo. */
 function boot() {
+  show("splash");
+  if (!vpnOn()) return bootYa();
+  splash("Conectando la VPN", 5, "Un momento...");
+  vpnConecta(function (err) {
+    if (!err) return bootYa();
+    splash("VPN no disponible", 8, err + ".   Se sigue sin ella.");
+    setTimeout(bootYa, 3000);
+  });
+}
+
+function bootYa() {
   show("splash");
   splash("Conectando...", 8, "");
   loadFavs();
