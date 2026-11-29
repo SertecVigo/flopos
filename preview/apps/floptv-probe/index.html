@@ -78,6 +78,8 @@
     font-size: 17px; line-height: 1.4; color: #c9cff5;
     white-space: pre-wrap; word-break: break-all;
   }
+  .big { font-size: 64px; font-weight: 800; color: #fff; margin: 4px 0 40px; }
+  .big.code { font-size: 110px; letter-spacing: 24px; color: #7c5cff; }
   .foot { position: absolute; left: 56px; bottom: 22px; font-size: 20px; color: #6c74a3; }
 
   /* El video vive fuera de pantalla: solo interesan sus tiempos, no verlo. */
@@ -108,6 +110,7 @@
     <div id="b_go" class="btn">Empezar diagnostico</div>
     <div id="b_clear" class="btn">Borrar datos</div>
     <div id="b_vpn" class="btn">Diagnostico VPN</div>
+    <div id="b_tun" class="btn">Prueba de tunel</div>
   </div>
 
   <div id="setup_err" class="hint bad" style="display:none"></div>
@@ -115,7 +118,7 @@
   <div class="hint">
     Flechas para moverte &middot; OK para escribir o pulsar el boton &middot; ATRAS para cerrar el teclado.<br>
     Los datos se guardan solo en esta tele (localStorage). No se envian a ningun sitio.<br>
-    "Diagnostico VPN" no necesita usuario ni contrasena y no toca la conexion del proveedor.
+    "Diagnostico VPN" y "Prueba de tunel" no necesitan usuario ni contrasena y no piden ningun canal al proveedor.
   </div>
 </div>
 
@@ -126,6 +129,19 @@
   <div id="steps"></div>
 </div>
 
+<!-- ============ 2b. CARGAR LA CONFIGURACION DE LA VPN ============ -->
+<div id="pair" class="screen">
+  <h1>Cargar la <span>VPN</span></h1>
+  <div class="sub">Con el movil en la misma WiFi que la tele, abre esta direccion en el navegador:</div>
+  <div class="big" id="pair_url"></div>
+  <div class="sub">y escribe alli este codigo:</div>
+  <div class="big code" id="pair_code"></div>
+  <div class="hint">
+    En esa pagina eliges el fichero .conf de WireGuard que has creado en tu cuenta de Proton (o pegas su contenido).<br>
+    El fichero se guarda solo en esta tele. Esta pantalla sigue sola en cuanto llegue. El codigo caduca a los 10 minutos.
+  </div>
+</div>
+
 <!-- ============ 3. INFORME ============ -->
 <div id="report" class="screen">
   <h1 id="report_title">Informe <span>FlopoTV</span></h1>
@@ -133,7 +149,7 @@
     <div class="col" id="colA"></div>
     <div class="col" id="colB"></div>
   </div>
-  <div class="foot">Haz una foto de esta pantalla &middot; OK para repetir &middot; ATRAS para salir</div>
+  <div class="foot" id="report_foot">Haz una foto de esta pantalla &middot; OK para repetir &middot; ATRAS para salir</div>
 </div>
 
 <video id="v" preload="none"></video>
@@ -187,9 +203,9 @@ function bareHost(h) {
    Foco propio con una clase CSS: :focus real es caro y poco fiable aqui.
    ===================================================================== */
 
-var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461 };
+var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, RED: 403 };
 
-var setupItems = ["f_host", "f_user", "f_pass", "b_go", "b_clear", "b_vpn"];
+var setupItems = ["f_host", "f_user", "f_pass", "b_go", "b_clear", "b_vpn", "b_tun"];
 var focusIdx = 0;
 var typing = false;   // true mientras el teclado virtual esta abierto
 
@@ -212,6 +228,7 @@ function activate() {
   var id = setupItems[focusIdx];
   if (id === "b_go") return startRun();
   if (id === "b_vpn") return startVpn();
+  if (id === "b_tun") return startTunnel();
   if (id === "b_clear") {
     store("floptv_host", ""); store("floptv_user", ""); store("floptv_pass", "");
     $("f_host").value = ""; $("f_user").value = ""; $("f_pass").value = "";
@@ -246,6 +263,7 @@ document.addEventListener("keydown", function (e) {
 
   if (isOn("report")) {
     if (k === KEY.OK) { show("setup"); paintFocus(); }
+    if (k === KEY.RED && TUN.report) tunForget();
     return;
   }
   if (!isOn("setup")) return;   // durante la ejecucion no se navega
@@ -253,7 +271,7 @@ document.addEventListener("keydown", function (e) {
   if (k === KEY.UP)   { moveFocus(-1); e.preventDefault(); }
   if (k === KEY.DOWN) { moveFocus(1);  e.preventDefault(); }
   if (k === KEY.LEFT  && focusIdx >= 4) { moveFocus(-1); e.preventDefault(); }
-  if (k === KEY.RIGHT && (focusIdx === 3 || focusIdx === 4)) { moveFocus(1);  e.preventDefault(); }
+  if (k === KEY.RIGHT && focusIdx >= 3 && focusIdx <= 5) { moveFocus(1);  e.preventDefault(); }
   if (k === KEY.OK)   { activate(); e.preventDefault(); }
 }, false);
 
@@ -682,6 +700,7 @@ function line(k, v, cls) {
 function render() {
   var s = R.sys, h = "";
   $("report_title").innerHTML = "Informe <span>FlopoTV</span>";
+  pieInforme(false);
 
   /* --- columna izquierda --- */
   h += '<div class="card"><h2>SISTEMA</h2>';
@@ -868,6 +887,7 @@ function vpnVerdict() {
 
 function renderVpn() {
   $("report_title").innerHTML = "Diagnostico <span>VPN</span>";
+  pieInforme(false);
   var v = vpnVerdict();
   var a = '<div class="card"><h2>VEREDICTO</h2>' +
           '<div class="row"><span class="' + v[0] + '">' + esc(v[1]) + "</span></div>" +
@@ -881,6 +901,247 @@ function renderVpn() {
                esc(clip(txt, LIM[c[0]] || 2)) + "</div></div>";
     if (i < 4) a += card; else b += card;
   }
+  $("colA").innerHTML = a;
+  $("colB").innerHTML = b;
+}
+
+/* =====================================================================
+   PRUEBA DE TUNEL
+   Arranca el servicio flopovpn que viaja en este paquete (como root, por el
+   Homebrew Channel), carga la configuracion de Proton desde el movil si aun
+   no la hay, y lanza una prueba que mide sin tunel, con tunel y al apagarlo.
+   El servicio se maneja por HTTP en 127.0.0.1 y se apaga solo si esta app
+   deja de preguntarle.
+   ===================================================================== */
+
+var VPN_URL = "http://127.0.0.1:8099";
+var TUN = { timer: null, report: false };
+
+function pieInforme(tunel) {
+  TUN.report = tunel;
+  $("report_foot").innerHTML = "Haz una foto de esta pantalla &middot; OK para repetir &middot; " +
+    (tunel ? "ROJO para borrar la configuracion de Proton &middot; " : "") + "ATRAS para salir";
+}
+
+function local(path, cb) {
+  var x = new XMLHttpRequest(), settled = false;
+  function fin(e, j) { if (!settled) { settled = true; if (cb) cb(e, j); } }
+  x.open("GET", VPN_URL + path + (path.indexOf("?") < 0 ? "?" : "&") + "_=" + new Date().getTime(), true);
+  x.timeout = 4000;
+  x.onload = function () {
+    var j;
+    try { j = JSON.parse(x.responseText); }
+    catch (e) { return fin("respuesta ilegible (" + x.status + ")"); }
+    fin(null, j);
+  };
+  x.onerror = function () { fin("sin respuesta"); };
+  x.ontimeout = function () { fin("tiempo agotado"); };
+  x.send();
+}
+
+function appDir() {
+  return decodeURIComponent(location.pathname).replace(/\/[^\/]*$/, "");
+}
+
+/* Lanza el servicio si no esta ya en marcha. Si la particion de las apps no
+   deja ejecutar, lo intenta desde /tmp. */
+function tunDaemon(cb) {
+  local("/api/status", function (e, st) {
+    if (!e && st && st.ok) return cb(null, st);
+    var b = "'" + appDir() + "/flopovpn'";
+    var cmd =
+      "chmod 755 " + b + "; (" + b + " > /tmp/flopovpn.log 2>&1 < /dev/null &); sleep 1; " +
+      "if ! pidof flopovpn > /dev/null; then cp " + b + " /tmp/flopovpn && chmod 755 /tmp/flopovpn && " +
+      "(/tmp/flopovpn >> /tmp/flopovpn.log 2>&1 < /dev/null &); sleep 1; fi; echo lanzado";
+    rootExec(cmd, function (o) {
+      if (o.error) return cb("no se pudo lanzar como root: " + o.error);
+      var tries = 0;
+      (function again() {
+        local("/api/status", function (e2, st2) {
+          if (!e2 && st2 && st2.ok) return cb(null, st2);
+          if (++tries < 8) return setTimeout(again, 1000);
+          rootExec("ls -l " + b + " /tmp/flopovpn; tail -c 500 /tmp/flopovpn.log", function (d) {
+            cb("el servicio no arranca", d.out || d.error || "");
+          });
+        });
+      })();
+    });
+  });
+}
+
+function startTunnel() {
+  $("steps").innerHTML = "";
+  stepEls = {};
+  addStep("t_srv",  "Servicio VPN de la tele");
+  addStep("t_conf", "Configuracion de Proton");
+  addStep("t_test", "Prueba del tunel");
+  show("running");
+  markStep("t_srv", "doing");
+
+  tunDaemon(function (err, st, detalle) {
+    if (err) {
+      markStep("t_srv", "fail", err);
+      renderTunnel(null, err, detalle);
+      return show("report");
+    }
+    markStep("t_srv", "done", "version " + st.version);
+    if (st.conf) { markStep("t_conf", "done", "ya estaba cargada"); return tunTest(); }
+    tunPair();
+  });
+}
+
+function tunPair() {
+  markStep("t_conf", "doing");
+  local("/api/pair", function (e, p) {
+    if (e || !p || !p.code) {
+      markStep("t_conf", "fail", e || "sin codigo");
+      renderTunnel(null, "no se pudo abrir la carga de la configuracion", e || "");
+      return show("report");
+    }
+    $("pair_url").innerHTML = esc(p.url.replace(/^http:\/\//, ""));
+    $("pair_code").innerHTML = esc(p.code);
+    show("pair");
+    (function wait() {
+      TUN.timer = setTimeout(function () {
+        if (!isOn("pair")) return;
+        local("/api/status", function (e2, st) {
+          if (!isOn("pair")) return;
+          if (!e2 && st && st.conf) {
+            show("running");
+            markStep("t_conf", "done", "recibida");
+            return tunTest();
+          }
+          if (!e2 && st && !st.pairing) {      // caduco o se agotaron los intentos
+            show("running");
+            return tunPair();
+          }
+          wait();
+        });
+      }, 2000);
+    })();
+  });
+}
+
+function tunTest() {
+  markStep("t_test", "doing");
+  var host = bareHost($("f_host").value) || "aplicasmart.space:9955";
+  local("/api/selftest?host=" + encodeURIComponent(host), function (e) {
+    if (e) {
+      markStep("t_test", "fail", e);
+      renderTunnel(null, "no se pudo lanzar la prueba", e);
+      return show("report");
+    }
+    var fallos = 0;
+    (function poll() {
+      TUN.timer = setTimeout(function () {
+        local("/api/status", function (e2, st) {
+          if (e2 || !st) {
+            if (++fallos > 20) {
+              markStep("t_test", "fail", "el servicio dejo de contestar");
+              renderTunnel(null, "el servicio dejo de contestar a mitad de la prueba", e2);
+              return show("report");
+            }
+            return poll();
+          }
+          fallos = 0;
+          if (!st.test.done) { markStep("t_test", "doing", st.test.step); return poll(); }
+          markStep("t_test", "done");
+          renderTunnel(st, null, null);
+          show("report");
+          local("/api/quit");
+        });
+      }, 1500);
+    })();
+  });
+}
+
+function tunForget() {
+  $("report_foot").innerHTML = "Borrando la configuracion de Proton...";
+  tunDaemon(function (err) {
+    if (err) { $("report_foot").innerHTML = "No se pudo borrar: " + esc(err); return; }
+    local("/api/forget", function (e) {
+      local("/api/quit");
+      $("report_foot").innerHTML = e ? "No se pudo borrar: " + esc(e)
+        : "Configuracion borrada. La proxima prueba la pedira de nuevo &middot; OK para volver";
+      TUN.report = false;
+    });
+  });
+}
+
+function mbps(s) {
+  if (!s) return "no medida";
+  if (s.err) return "fallo: " + s.err;
+  return (Math.round(s.mbps * 10) / 10) + " Mbps";
+}
+
+function tunVerdict(t) {
+  if (t.upErr) return ["bad", "El tunel no se pudo levantar", t.upErr];
+  if (!t.handshakeOK) {
+    return ["bad", "Proton no contesto: el tunel no llego a conectar",
+            "configuracion caducada o erronea, o la conexion del plan gratis ya la esta usando el movil"];
+  }
+  var a = t.after || {}, b = t.before || {};
+  if (!a.ip) return ["bad", "El tunel conecto, pero por el no sale nada", a.err || ""];
+  if (a.ip === b.ip) return ["bad", "El tunel conecto, pero la tele sigue saliendo por su IP de siempre", a.ip];
+  var s = t.speedOn || {}, extra = "sale por " + a.ip + (a.country ? " (" + a.country + ")" : "");
+  if (t.restored && b.ip && t.restored.ip !== b.ip) extra += " - OJO: al apagar no volvio a la IP normal";
+  if (s.err) return ["warn", "El tunel funciona, pero no se pudo medir la velocidad", extra];
+  var v = Math.round(s.mbps * 10) / 10;
+  if (s.mbps < 8)  return ["bad",  "El tunel funciona, pero a " + v + " Mbps no da para un directo", extra];
+  if (s.mbps < 15) return ["warn", "El tunel funciona, pero va justo: " + v + " Mbps", extra];
+  return ["ok", "Funciona: la tele sale por Proton a " + v + " Mbps", extra];
+}
+
+function renderTunnel(st, fatal, detalle) {
+  $("report_title").innerHTML = "Prueba de <span>tunel</span>";
+  pieInforme(!fatal);
+  var a = "", b = "", t = st && st.test;
+
+  function ipLines(i) {
+    if (!i) return line("IP de salida", "no medida", "warn");
+    if (i.err) return line("IP de salida", "fallo: " + i.err, "bad");
+    return line("IP de salida", i.ip) + line("Pais y operador", (i.country || "?") + " - " + (i.isp || "?"));
+  }
+  function reachLine(r) {
+    if (!r) return line("Proveedor IPTV", "no probado", "warn");
+    return r.err ? line("Proveedor IPTV", "NO responde: " + r.err, "bad")
+                 : line("Proveedor IPTV", "responde en " + r.ms + " ms", "ok");
+  }
+
+  if (fatal) {
+    a = '<div class="card"><h2>VEREDICTO</h2><div class="row"><span class="bad">' + esc(fatal) +
+        '</span></div></div>';
+    if (detalle) a += '<div class="card"><h2>DETALLE</h2><div class="mono">' + esc(clip(detalle, 12)) + "</div></div>";
+    $("colA").innerHTML = a;
+    $("colB").innerHTML = "";
+    return;
+  }
+
+  var v = tunVerdict(t);
+  a += '<div class="card"><h2>VEREDICTO</h2><div class="row"><span class="' + v[0] + '">' + esc(v[1]) +
+       '</span></div><div class="row"><span style="color:#8b93c2">' + esc(v[2]) + "</span></div></div>";
+
+  a += '<div class="card"><h2>SIN VPN</h2>' + ipLines(t.before) + reachLine(t.reachOff) +
+       line("Velocidad", mbps(t.speedOff)) + "</div>";
+
+  a += '<div class="card"><h2>CON VPN</h2>';
+  if (t.upErr) a += line("Tunel", t.upErr, "bad");
+  else {
+    a += line("Conexion con Proton", t.handshakeOK ? "en " + t.handshakeMs + " ms" : "sin respuesta en 12 s",
+              t.handshakeOK ? "ok" : "bad");
+    if (t.handshakeOK) {
+      a += ipLines(t.after) + reachLine(t.reachOn) + line("Velocidad", mbps(t.speedOn));
+      if (t.speedOn && !t.speedOn.err) {
+        a += line("Coste en la tele", Math.round(t.speedOn.cpu) + " % de un nucleo - " +
+                  Math.round(t.speedOn.rssMB) + " MB de memoria");
+      }
+    }
+  }
+  a += "</div>";
+
+  b += '<div class="card"><h2>AL APAGAR EL TUNEL</h2>' + ipLines(t.restored) + "</div>";
+  b += '<div class="card"><h2>REGISTRO</h2><div class="mono">' + esc(clip((st.log || []).join("\n"), 10)) + "</div></div>";
+  b += '<div class="card"><h2>SERVIDOR PROBADO</h2>' + line("IPTV", t.host) + line("Servicio", "flopovpn " + st.version) + "</div>";
   $("colA").innerHTML = a;
   $("colB").innerHTML = b;
 }

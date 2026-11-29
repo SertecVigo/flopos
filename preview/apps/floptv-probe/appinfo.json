@@ -6,7 +6,7 @@
   "largeIcon": "largeIcon.png",
   "type": "web",
   "vendor": "Flop",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "appDescription": "Sonda de diagnostico: mide codecs, catalogo y reproduccion antes de construir FlopTV",
   "bgColor": "#0b1020",
   "iconColor": "#7c5cff"

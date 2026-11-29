@@ -36,18 +36,18 @@
       "manifestUrl": "https://sertecvigo.github.io/flopos/floptv-probe.manifest.json",
       "manifest": {
         "id": "com.flop.floptv.probe",
-        "version": "1.0.4",
+        "version": "1.0.5",
         "type": "web",
         "title": "FlopoTV Probe",
         "appDescription": "Sonda de diagnostico: mide codecs, catalogo y reproduccion IPTV en la tele antes de construir FlopoTV",
         "iconUri": "https://sertecvigo.github.io/flopos/floptv-icon.png",
         "sourceUrl": "https://github.com/SertecVigo/flopos",
         "rootRequired": false,
-        "ipkUrl": "https://sertecvigo.github.io/flopos/com.flop.floptv.probe_1.0.4_all.ipk",
+        "ipkUrl": "https://sertecvigo.github.io/flopos/com.flop.floptv.probe_1.0.5_all.ipk",
         "ipkHash": {
-          "sha256": "840e21c6f11bc58b9395d04f5b686b19d5334aa72686f7b03c2b67ab1ca6cb2b"
+          "sha256": "c1b46b8f23b155d6fd075015d4444215696d4519aaa27485f805b657b378d601"
         },
-        "ipkSize": 19796
+        "ipkSize": 2649078
       },
       "pool": "main",
       "shortDescription": "Diagnostico IPTV de la tele"
