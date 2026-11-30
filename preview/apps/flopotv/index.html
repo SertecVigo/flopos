@@ -3480,11 +3480,21 @@ function cierraAjustes() {
   renderSecs(); renderCats(); renderContent();
 }
 
+/* Tras un arranque fallido se llega aqui con usuario y contrasena guardados
+   pero sin pintar (la contrasena no se ensena). Los campos vacios valen por lo
+   guardado, y se dice, para poder reintentar con "Entrar" sin teclear nada. */
+var GUARDADO = "Guardado en esta tele: escribe solo para cambiarlo";
+function marcaGuardados() {
+  $("f_user").placeholder = CFG.user ? GUARDADO : "";
+  $("f_pass").placeholder = CFG.pass ? GUARDADO : "";
+}
+
 /* Abre la pantalla de datos garantizando que el servidor nunca quede vacio:
    "Borrar", una conexion fallida o un localStorage borrado lo dejaban en
    blanco y habia que teclearlo con el mando. */
 function openSetup() {
   if (!bareHost($("f_host").value)) $("f_host").value = CFG.host || HOST_DEF;
+  marcaGuardados();
   modoSetup(false);
   pintaAspecto();
   show("setup");
@@ -3523,7 +3533,11 @@ function setupKey(k) {
     if (id === "b_go") return enAjustes ? cierraAjustes() : doLogin();
     if (id === "b_vpnc") return vpnCarga();
     // Borrar limpia las credenciales; el servidor vuelve al predefinido.
-    if (id === "b_clear") { $("f_host").value = HOST_DEF; $("f_user").value = ""; $("f_pass").value = ""; return; }
+    if (id === "b_clear") {
+      $("f_host").value = HOST_DEF; $("f_user").value = ""; $("f_pass").value = "";
+      CFG.user = ""; CFG.pass = ""; marcaGuardados();
+      return;
+    }
     typing = true;
     $(id).focus();
   }
@@ -3547,8 +3561,8 @@ function exitApp() {
 
 function doLogin() {
   CFG.host = bareHost($("f_host").value) || HOST_DEF;
-  CFG.user = trim($("f_user").value);
-  CFG.pass = trim($("f_pass").value);
+  CFG.user = trim($("f_user").value) || CFG.user;
+  CFG.pass = trim($("f_pass").value) || CFG.pass;
   if (!CFG.user || !CFG.pass) {
     $("setup_msg").innerHTML = "Rellena usuario y contrasena.";
     return;
@@ -3682,7 +3696,8 @@ function vpnLatido() {
   if (!vpnOn() || VPN.busy || vpnOculta()) return;
   vpnLocal("/api/status", function (e, st) {
     if (e || !st || !st.up) {
-      if (new Date().getTime() < VPN.pausa) return;
+      // Volver a levantarlo cambia la ruta de red: nunca con algo reproduciendose.
+      if (new Date().getTime() < VPN.pausa || PLAY.id) return;
       return vpnConecta(function () {});
     }
     var mudo = st.handshakeAgo === undefined || st.handshakeAgo > 300;
@@ -3701,7 +3716,7 @@ setInterval(vpnLatido, 20000);
 function vpnVisibilidad() {
   if (!vpnOn()) return;
   if (vpnOculta()) { vpnLocal("/api/quit"); return; }
-  VPN.pausa = 0;
+  if (new Date().getTime() < VPN.pausa) return;
   vpnConecta(function () {});
 }
 document.addEventListener("visibilitychange", vpnVisibilidad, false);
@@ -3805,13 +3820,15 @@ function boot() {
   if (!vpnOn()) return bootYa();
   splash("Conectando la VPN", 5, "Un momento...");
   vpnConecta(function (err) {
-    if (!err) return bootYa();
+    if (!err) return bootYa(true);
     splash("VPN no disponible", 8, err + ".   Se sigue sin ella.");
-    setTimeout(bootYa, 3000);
+    setTimeout(function () { bootYa(false); }, 3000);
   });
 }
 
-function bootYa() {
+/* conVpn: el tunel esta puesto. errVpn: lo que fallo con el, cuando esta es la
+   segunda vuelta, ya sin tunel. */
+function bootYa(conVpn, errVpn) {
   show("splash");
   splash("Conectando...", 8, "");
   loadFavs();
@@ -3826,10 +3843,32 @@ function bootYa() {
   var last = store("floptv_last");
 
   ensureSection(SEC.TV, function (err) {
+    if (err && conVpn) {
+      // Puede ser cosa del tunel (el proveedor no acepta esa salida, o el
+      // servidor de Proton va mal): se quita y se prueba una vez sin el. No se
+      // vuelve a levantar en esta sesion.
+      splash("Con la VPN no carga", 30, err + "   Probando sin ella...");
+      vpnLocal("/api/down", function () {
+        VPN.pausa = 8640000000000000;
+        VPN.estado = "el proveedor no carga con ella";
+        setTimeout(function () { bootYa(false, err); }, 2500);
+      });
+      return;
+    }
     if (err) {
       splash("No se pudo cargar", 100, err + "   Revisa los datos.");
-      setTimeout(openSetup, 4000);
+      setTimeout(function () {
+        openSetup();
+        // El motivo se queda en pantalla: sin el, esta pantalla parece que
+        // simplemente "ha perdido los datos".
+        $("setup_msg").innerHTML = esc("No se pudo cargar: " + err +
+          (errVpn ? "  (con la VPN: " + errVpn + ")" : "") + ".  Entrar vuelve a intentarlo.");
+      }, 4000);
       return;
+    }
+    if (errVpn) {
+      setStatus("Con la VPN el proveedor no cargaba (" + cut(errVpn, 60) + "). Se ha entrado sin ella.");
+      setTimeout(function () { setStatus(""); }, 9000);
     }
     UI.sec = SEC.TV; UI.secIdx = SEC.TV;
     UI.col = 2;
