@@ -749,7 +749,7 @@ function apiUrl(qs) {
   // cada vez, sin cabeceras anti-cache del proveedor) y las peliculas o series
   // nuevas no aparecen hasta que el navegador decide revalidar. Un parametro
   // extra es ignorado por Xtream y rompe la cache.
-  return CFG.proto + CFG.host + "/player_api.php?username=" +
+  return CFG.proto + (VIA || CFG.host) + "/player_api.php?username=" +
          encodeURIComponent(CFG.user) + "&password=" + encodeURIComponent(CFG.pass) +
          (qs ? "&" + qs : "") + "&_=" + (new Date()).getTime();
 }
@@ -772,9 +772,109 @@ function apiGet(qs, cb) {
     try { data = JSON.parse(txt); } catch (e) { return cb("respuesta ilegible del servidor"); }
     cb(null, data);
   };
-  xhr.onerror   = function () { cb("no se pudo conectar con el servidor"); };
-  xhr.ontimeout = function () { cb("el servidor tarda demasiado"); };
+  // Si se iba por la IP y deja de contestar, lo siguiente vuelve al nombre.
+  xhr.onerror   = function () { VIA = ""; cb("no se pudo conectar con el servidor"); };
+  xhr.ontimeout = function () { VIA = ""; cb("el servidor tarda demasiado"); };
   try { xhr.send(); } catch (e) { cb("fallo al enviar la peticion"); }
+}
+
+/* =====================================================================
+   4b. Direccion del servidor
+   ---------------------------------------------------------------------
+   El proveedor cambia de IP de vez en cuando, y mientras el cambio se propaga
+   (horas) parte de los DNS siguen dando la IP vieja, que ya no contesta: la
+   tele se quedaba un minuto en el arranque sin decir nada (2026-12-02).
+   Antes del catalogo se comprueba que el servidor contesta; si no, se pregunta
+   su IP a DNS publicos por HTTPS y se entra por la primera que conteste. Vale
+   solo para esta sesion (VIA): lo guardado, y las direcciones de "continuar
+   viendo", siguen llevando el nombre.
+   ===================================================================== */
+
+var VIA = "";   // "ip:puerto" cuando el nombre no lleva a un servidor vivo
+// Los dos mandan Access-Control-Allow-Origin: * sin pedir cabeceras propias.
+var DOH = ["https://dns.google/resolve?type=A&name=", "https://dns.alidns.com/resolve?type=A&name="];
+
+/* La direccion de un stream, por donde este entrando la app ahora. */
+function porVia(url) {
+  var base = CFG.proto + CFG.host + "/";
+  if (VIA && String(url).indexOf(base) === 0) return CFG.proto + VIA + "/" + String(url).substring(base.length);
+  return url;
+}
+
+/* Contesta algo ese servidor? Es la misma peticion que hace cualquier
+   reproductor al entrar: no abre stream ni ocupa la conexion de la cuenta. */
+function hostVive(hostport, ms, cb) {
+  var x = new XMLHttpRequest(), hecho = false;
+  function fin(v) { if (!hecho) { hecho = true; cb(v); } }
+  try {
+    x.open("GET", CFG.proto + hostport + "/player_api.php?username=" + encodeURIComponent(CFG.user) +
+           "&password=" + encodeURIComponent(CFG.pass) + "&_=" + (new Date()).getTime(), true);
+    x.timeout = ms;
+    x.onload = function () { fin(x.status > 0); };
+    x.onerror = function () { fin(false); };
+    x.ontimeout = function () { fin(false); };
+    x.send();
+  } catch (e) { fin(false); }
+}
+
+/* IPs que dan los DNS publicos para ese nombre, sin repetir. */
+function buscaIps(nombre, cb) {
+  var ips = [], faltan = DOH.length;
+  function una(url) {
+    var x = new XMLHttpRequest(), hecho = false;
+    function fin() {
+      if (hecho) return;
+      hecho = true;
+      if (--faltan === 0) cb(ips);
+    }
+    try {
+      x.open("GET", url + encodeURIComponent(nombre), true);
+      x.timeout = 6000;
+      x.onload = function () {
+        var a = [], i, ip;
+        try { a = JSON.parse(x.responseText).Answer || []; } catch (e) {}
+        for (i = 0; i < a.length; i++) {
+          ip = a[i] && String(a[i].data);
+          if (a[i] && a[i].type === 1 && /^\d+\.\d+\.\d+\.\d+$/.test(ip) && ips.indexOf(ip) < 0) ips.push(ip);
+        }
+        fin();
+      };
+      x.onerror = fin;
+      x.ontimeout = fin;
+      x.send();
+    } catch (e) { fin(); }
+  }
+  for (var k = 0; k < DOH.length; k++) una(DOH[k]);
+}
+
+/* Deja decidido por donde se entra y llama a cb(). Nunca impide intentarlo:
+   si no se encuentra nada mejor se sigue por el nombre, como siempre. */
+function servidorListo(cb) {
+  VIA = "";
+  var lento = setTimeout(function () { splash("Conectando...", 8, "El servidor tarda en contestar..."); }, 4000);
+  hostVive(CFG.host, 8000, function (ok) {
+    clearTimeout(lento);
+    if (ok) return cb();
+    var m = /^([^:\/]+)(:\d+)?$/.exec(CFG.host);
+    if (!m || /^[\d.]+$/.test(m[1])) return sinSuerte();
+    splash("El servidor no contesta", 12, "Buscando su direccion actual...");
+    buscaIps(m[1], function (ips) {
+      var faltan = ips.length, hecho = false;
+      if (!faltan) return sinSuerte();
+      function prueba(hp) {
+        hostVive(hp, 7000, function (vive) {
+          if (hecho) return;
+          if (vive) { hecho = true; VIA = hp; return cb(); }
+          if (--faltan === 0) { hecho = true; sinSuerte(); }
+        });
+      }
+      for (var i = 0; i < ips.length; i++) prueba(ips[i] + (m[2] || ""));
+    });
+  });
+  function sinSuerte() {
+    splash("El servidor no contesta", 15, "Se sigue intentando: puede tardar un minuto.");
+    cb();
+  }
 }
 
 /* =====================================================================
@@ -1265,7 +1365,7 @@ function startStreamYa() {
   var v = $("video");
   stopWatchdog();
   while (v.firstChild) v.removeChild(v.firstChild);
-  v.setAttribute("src", PLAY.url);
+  v.setAttribute("src", porVia(PLAY.url));
 
   PLAY.lastTime = -1; limpiaSeek();
   if (PLAY.resumeTo > 0) setStatus("Cargando desde " + fmt(PLAY.resumeTo) + "...");
@@ -1803,7 +1903,7 @@ function loadTrackLangs(url, key, cb) {
   function acabar() { if (!listo) { listo = true; cb(); } }
 
   try {
-    xhr.open("GET", url, true);
+    xhr.open("GET", porVia(url), true);
     xhr.responseType = "arraybuffer";
     xhr.timeout = MKV_TIMEOUT;
     try { xhr.setRequestHeader("Range", "bytes=0-" + MKV_BYTES); } catch (e) {}
@@ -3842,7 +3942,7 @@ function bootYa(conVpn, errVpn) {
   // encima; reproducirlo es una decision de quien tiene el mando.
   var last = store("floptv_last");
 
-  ensureSection(SEC.TV, function (err) {
+  servidorListo(function () { ensureSection(SEC.TV, function (err) {
     if (err && conVpn) {
       // Puede ser cosa del tunel (el proveedor no acepta esa salida, o el
       // servidor de Proton va mal): se quita y se prueba una vez sin el. No se
@@ -3865,6 +3965,10 @@ function bootYa(conVpn, errVpn) {
           (errVpn ? "  (con la VPN: " + errVpn + ")" : "") + ".  Entrar vuelve a intentarlo.");
       }, 4000);
       return;
+    }
+    if (VIA && !errVpn) {
+      setStatus("El servidor ha cambiado de direccion y el nombre aun lleva a la vieja. Se ha entrado por la nueva.");
+      setTimeout(function () { setStatus(""); }, 9000);
     }
     if (errVpn) {
       setStatus("Con la VPN el proveedor no cargaba (" + cut(errVpn, 60) + "). Se ha entrado sin ella.");
@@ -3894,7 +3998,7 @@ function bootYa(conVpn, errVpn) {
     // Lo marcado en el movil se trae ya puesta la pantalla: la sincronizacion
     // nunca retrasa el arranque, y si falla no pasa nada.
     syncAhora();
-  });
+  }); });
 }
 
 (function init() {

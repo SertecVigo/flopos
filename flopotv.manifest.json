@@ -1,15 +1,15 @@
 {
   "id": "com.flop.flopotv",
-  "version": "0.24.1",
+  "version": "0.24.2",
   "type": "web",
   "title": "FlopoTV",
   "appDescription": "Cliente IPTV para webOS: directos con guia, peliculas y series con buscador, favoritos y continuar viendo sincronizados con el movil, pistas por idioma y bloqueo por PIN",
   "iconUri": "https://sertecvigo.github.io/flopos/flopotv-icon.png",
   "sourceUrl": "https://github.com/SertecVigo/flopos",
   "rootRequired": false,
-  "ipkUrl": "https://sertecvigo.github.io/flopos/com.flop.flopotv_0.24.1_all.ipk",
+  "ipkUrl": "https://sertecvigo.github.io/flopos/com.flop.flopotv_0.24.2_all.ipk",
   "ipkHash": {
-    "sha256": "e5d6b890b01bd3df05453f9b2a8d950edda0f42b9f42d679ef87ac63fe04c22f"
+    "sha256": "0a59add8ace61b9952c85a92d28f107cd7e0171a71bfb468ea94e5610fdbac4b"
   },
-  "ipkSize": 3209638
+  "ipkSize": 3210860
 }
